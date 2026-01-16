@@ -1,46 +1,62 @@
 # Local Speech-to-Text
 
-Fully local speech-to-text transcription for Linux using Python and faster-whisper on NVIDIA GPU.
+Fully local speech-to-text transcription using Python and faster-whisper with optional GPU acceleration.
 
 ## Features
 
 - **Fully local** - No cloud inference, all processing happens on your machine
-- **GPU acceleration** - Uses CUDA for fast transcription on NVIDIA GPUs
+- **GPU acceleration** - Optional CUDA support for fast transcription on NVIDIA GPUs (Linux)
+- **CPU support** - Works on Windows and Linux without GPU
 - **Multiple input formats** - Supports video files (.mp4, .mkv, ...) and audio files (.wav, .mp3, .m4a, .flac, ...)
 - **Pipeline support** - Read audio from stdin/pipes (e.g., `ffmpeg ... | transcribe`)
 - **Optional diarization** - Speaker diarization ("who spoke when") using WhisperX
 - **Multiple output formats** - Generates .txt, .srt, .vtt, and .json files
+- **Cross-platform** - Works on Linux and Windows
 
 ## System Requirements
 
-- **OS**: Kubuntu 24.04 (or compatible Linux distribution)
-- **GPU**: NVIDIA GPU with CUDA support (tested on RTX 3070 with 8 GB VRAM)
-- **FFmpeg**: Required for audio/video decoding
+- **OS**: Linux (Kubuntu 24.04 or compatible) or Windows 10/11
+- **GPU** (optional): NVIDIA GPU with CUDA support for Linux (tested on RTX 3070 with 8 GB VRAM)
+- **FFmpeg** (optional): Required only for video files (.mp4, .mkv, ...) and microphone input (stdin)
+  - Audio files (.wav, .mp3, .m4a, .flac, ...) work without FFmpeg
 
 ## Installation
 
-### 1. Install FFmpeg
+### 1. Install FFmpeg (Optional)
 
+FFmpeg is only required if you want to:
+- Transcribe video files (.mp4, .mkv, .avi, ...)
+- Use microphone input (stdin)
+
+**If you only transcribe audio files (.wav, .mp3, .m4a, .flac), FFmpeg is NOT needed!**
+
+**Linux:**
 ```bash
 sudo apt update
 sudo apt install ffmpeg
 ```
+
+**Windows:**
+- Download from https://ffmpeg.org/download.html
+- Or use: `winget install ffmpeg`
+- Or use: `choco install ffmpeg` (if Chocolatey is installed)
 
 Verify installation:
 ```bash
 ffmpeg -version
 ```
 
-### 2. Verify GPU Access
+### 2. Verify GPU Access (Linux only, optional)
 
 ```bash
 nvidia-smi
 ```
 
-If `nvidia-smi` works, CUDA is available for Python libraries.
+If `nvidia-smi` works, CUDA is available for Python libraries. On Windows, GPU support is not available (CPU only).
 
 ### 3. Setup Python Environment
 
+**Linux:**
 ```bash
 # Create virtual environment
 python3 -m venv .venv
@@ -52,25 +68,48 @@ source .venv/bin/activate
 python -m pip install -U pip setuptools wheel
 ```
 
+**Windows (PowerShell):**
+```powershell
+# Create virtual environment
+python -m venv .venv
+
+# Activate
+.venv\Scripts\Activate.ps1
+
+# Upgrade tooling
+python -m pip install -U pip setuptools wheel
+```
+
 ### 4. Install Project
 
 ```bash
-# Install in editable mode with dev dependencies
+# Minimal installation (works for audio files without FFmpeg)
+python -m pip install -e .
+
+# With dev dependencies
 python -m pip install -e ".[dev]"
 
 # For diarization support (optional)
 python -m pip install -e ".[diarization]"
 ```
 
+**Note:** FFmpeg is an external system tool, not a Python package. Install it separately if you need video file support or microphone input.
+
 ## Usage
 
 ### Basic Transcription
 
-Transcribe an audio or video file:
+**Audio files (no FFmpeg needed):**
+```bash
+transcribe input.wav
+transcribe input.mp3
+transcribe input.m4a --model large-v3
+transcribe input.flac --language de
+```
 
+**Video files (FFmpeg required):**
 ```bash
 transcribe input.mp4
-transcribe input.wav
 transcribe input.mkv --model large-v3
 ```
 
@@ -89,10 +128,26 @@ Pipe audio from FFmpeg:
 ffmpeg -i input.mp4 -vn -ac 1 -ar 16000 -f wav - | transcribe --stdin
 ```
 
-From microphone (example):
+**From microphone:**
 
+**Linux (ALSA):**
 ```bash
-ffmpeg -f alsa -i default -ac 1 -ar 16000 -f wav - | transcribe --stdin
+ffmpeg -f alsa -i plughw:0,0 -ac 1 -ar 16000 -f wav - | transcribe --stdin
+```
+
+**Linux (PulseAudio):**
+```bash
+ffmpeg -f pulse -i default -ac 1 -ar 16000 -f wav - | transcribe --stdin
+```
+
+**Windows (DirectShow):**
+```powershell
+ffmpeg -f dshow -i audio="Mikrofonname" -ac 1 -ar 16000 -f wav - | transcribe --stdin
+```
+
+To list available Windows microphones:
+```powershell
+ffmpeg -f dshow -list_devices true -i ""
 ```
 
 ### Model Selection
@@ -215,11 +270,19 @@ export HF_HOME=./.cache/huggingface
 
 ## Performance & Quality
 
-### Recommended Settings (RTX 3070)
+### Recommended Settings
 
+**Linux with GPU (RTX 3070):**
 - **Model**: `large-v3` (works with float16)
 - **Device**: `cuda`
 - **Compute Type**: `float16`
+- **Beam Size**: `5`
+- **VAD Filter**: Enabled (default)
+
+**Windows / Linux without GPU:**
+- **Model**: `medium` or `small` (faster on CPU)
+- **Device**: `cpu` (default on Windows)
+- **Compute Type**: `float32` (default on Windows/CPU)
 - **Beam Size**: `5`
 - **VAD Filter**: Enabled (default)
 

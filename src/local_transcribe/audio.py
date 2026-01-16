@@ -1,6 +1,7 @@
 """Audio processing and FFmpeg integration."""
 
 import logging
+import platform
 import subprocess
 import sys
 import tempfile
@@ -8,6 +9,16 @@ from pathlib import Path
 from typing import Optional
 
 logger = logging.getLogger(__name__)
+
+# Platform detection
+IS_WINDOWS = platform.system() == "Windows"
+IS_LINUX = platform.system() == "Linux"
+
+# Video file extensions (require FFmpeg)
+VIDEO_EXTENSIONS = {".mp4", ".mkv", ".avi", ".mov", ".webm", ".flv", ".wmv", ".m4v", ".3gp"}
+
+# Audio file extensions (can be read directly by faster-whisper)
+AUDIO_EXTENSIONS = {".wav", ".mp3", ".m4a", ".flac", ".ogg", ".opus", ".aac", ".wma"}
 
 
 def check_ffmpeg() -> bool:
@@ -26,6 +37,44 @@ def check_ffmpeg() -> bool:
         return False
 
 
+def is_video_file(file_path: Path) -> bool:
+    """Check if file is a video file that requires FFmpeg.
+
+    :param file_path: Path to file
+    :returns: True if file is a video file
+    """
+    return file_path.suffix.lower() in VIDEO_EXTENSIONS
+
+
+def is_audio_file(file_path: Path) -> bool:
+    """Check if file is an audio file that can be read directly.
+
+    :param file_path: Path to file
+    :returns: True if file is an audio file
+    """
+    return file_path.suffix.lower() in AUDIO_EXTENSIONS
+
+
+def require_ffmpeg_error() -> RuntimeError:
+    """Get platform-specific FFmpeg error message.
+
+    :returns: RuntimeError with appropriate message
+    """
+    if IS_WINDOWS:
+        return RuntimeError(
+            "FFmpeg is required for this operation but not available.\n"
+            "Please install FFmpeg from https://ffmpeg.org/download.html\n"
+            "Or use: winget install ffmpeg\n\n"
+            "Note: Audio files (wav, mp3, m4a, flac) work without FFmpeg."
+        )
+    else:
+        return RuntimeError(
+            "FFmpeg is required for this operation but not available.\n"
+            "Please install FFmpeg: sudo apt install ffmpeg\n\n"
+            "Note: Audio files (wav, mp3, m4a, flac) work without FFmpeg."
+        )
+
+
 def decode_audio_to_wav(
     input_path: Path,
     output_path: Optional[Path] = None,
@@ -33,6 +82,9 @@ def decode_audio_to_wav(
     channels: int = 1,
 ) -> Path:
     """Decode audio/video file to WAV format using FFmpeg.
+
+    This function is only needed for video files. Audio files can be read directly
+    by faster-whisper without FFmpeg.
 
     :param input_path: Path to input audio/video file
     :param output_path: Optional output path. If None, creates temporary file
@@ -42,7 +94,7 @@ def decode_audio_to_wav(
     :raises RuntimeError: If FFmpeg is not available or decoding fails
     """
     if not check_ffmpeg():
-        raise RuntimeError("FFmpeg is not available. Please install it: sudo apt install ffmpeg")
+        raise require_ffmpeg_error()
 
     if output_path is None:
         output_file = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
@@ -84,6 +136,7 @@ def read_stdin_to_wav(output_path: Optional[Path] = None) -> Path:
     """Read audio data from stdin and save as WAV file.
 
     Expects WAV or raw PCM data from stdin (e.g., from ffmpeg pipe).
+    Note: Stdin input typically requires FFmpeg for microphone capture.
 
     :param output_path: Optional output path. If None, creates temporary file
     :returns: Path to WAV file containing stdin data

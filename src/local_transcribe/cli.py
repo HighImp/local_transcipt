@@ -3,12 +3,16 @@
 import argparse
 import json
 import logging
+import platform
 import sys
 from pathlib import Path
 
 from local_transcribe import audio
 from local_transcribe.diarize_wx import check_diarization_available, diarize
 from local_transcribe.transcribe_fw import FasterWhisperTranscriber
+
+# Platform detection
+IS_WINDOWS = platform.system() == "Windows"
 
 logging.basicConfig(
     level=logging.INFO,
@@ -104,19 +108,23 @@ Examples:
         choices=["tiny", "base", "small", "medium", "large-v3"],
         help="Whisper model size (default: large-v3)",
     )
+    # Default device: CPU on Windows, CUDA on Linux (if available)
+    default_device = "cpu" if IS_WINDOWS else "cuda"
+    default_compute_type = "float32" if IS_WINDOWS else "float16"
+
     parser.add_argument(
         "--device",
         type=str,
-        default="cuda",
+        default=default_device,
         choices=["cuda", "cpu"],
-        help="Device to use (default: cuda)",
+        help=f"Device to use (default: {default_device})",
     )
     parser.add_argument(
         "--compute-type",
         type=str,
-        default="float16",
+        default=default_compute_type,
         choices=["float16", "float32", "int8"],
-        help="Compute type (default: float16)",
+        help=f"Compute type (default: {default_compute_type})",
     )
 
     # Transcription options
@@ -162,13 +170,15 @@ Examples:
         logging.getLogger().setLevel(logging.DEBUG)
 
     try:
-        # Check FFmpeg
-        if not audio.check_ffmpeg():
-            logger.error("FFmpeg is not available. Please install it: sudo apt install ffmpeg")
-            return 1
-
         # Handle input
         if args.stdin:
+            # Stdin requires FFmpeg for microphone input
+            if not audio.check_ffmpeg():
+                logger.error(
+                    "FFmpeg is required for stdin input (microphone capture).\n"
+                    f"{str(audio.require_ffmpeg_error())}"
+                )
+                return 1
             logger.info("Reading audio from stdin...")
             audio_path = audio.read_stdin_to_wav()
             input_name = "stdin"
@@ -178,10 +188,42 @@ Examples:
             if not input_path.exists():
                 logger.error(f"Input file not found: {input_path}")
                 return 1
-            logger.info(f"Processing input file: {input_path}")
-            audio_path = audio.decode_audio_to_wav(input_path)
+
+            # Check if file needs FFmpeg (video files) or can be read directly (audio files)
+            if audio.is_video_file(input_path):
+                # Video files require FFmpeg
+                if not audio.check_ffmpeg():
+                    logger.error(
+                        f"Video file '{input_path.name}' requires FFmpeg.\n"
+                        f"{str(audio.require_ffmpeg_error())}"
+                    )
+                    return 1
+                logger.info(f"Processing video file: {input_path}")
+                audio_path = audio.decode_audio_to_wav(input_path)
+                cleanup_audio = True
+            elif audio.is_audio_file(input_path):
+                # Audio files can be read directly by faster-whisper
+                logger.info(f"Processing audio file: {input_path} (no FFmpeg needed)")
+                audio_path = input_path
+                cleanup_audio = False
+            else:
+                # Unknown format, try with FFmpeg if available, otherwise error
+                logger.warning(
+                    f"Unknown file format '{input_path.suffix}'. "
+                    "Attempting to process with FFmpeg if available..."
+                )
+                if not audio.check_ffmpeg():
+                    logger.error(
+                        f"Unknown file format '{input_path.suffix}' and FFmpeg is not available.\n"
+                        f"Supported audio formats without FFmpeg: {', '.join(sorted(audio.AUDIO_EXTENSIONS))}\n"
+                        f"{str(audio.require_ffmpeg_error())}"
+                    )
+                    return 1
+                logger.info(f"Processing file with FFmpeg: {input_path}")
+                audio_path = audio.decode_audio_to_wav(input_path)
+                cleanup_audio = True
+
             input_name = input_path.stem
-            cleanup_audio = True
 
         # Setup output directory
         output_dir = setup_output_directory(input_name, args.output_dir)
@@ -217,7 +259,7 @@ Examples:
             save_transcription_results(result, output_dir, diarized=False)
 
         # Cleanup temporary audio file if created
-        if cleanup_audio and audio_path != args.input_file:
+        if cleanup_audio and audio_path != args.input_file and audio_path.exists():
             try:
                 audio_path.unlink()
                 logger.debug(f"Cleaned up temporary file: {audio_path}")

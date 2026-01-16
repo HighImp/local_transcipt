@@ -22,6 +22,9 @@ dev = [
     "pytest>=7.0.0",
     "pytest-cov>=4.0.0",
 ]
+# Note: FFmpeg is an external system tool, not a Python package.
+# Install FFmpeg separately for video file support and stdin input.
+# Audio files (wav, mp3, m4a, flac) work without FFmpeg.
 
 [project.scripts]
 transcribe = "local_transcribe.cli:main"
